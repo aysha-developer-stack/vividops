@@ -45,6 +45,7 @@ export default function JobJuniorsPanel({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [addHours, setAddHours] = useState<Record<string, { h: string; m: string }>>({});
 
@@ -77,7 +78,18 @@ export default function JobJuniorsPanel({
     return () => window.clearInterval(id);
   }, [anyRunning]);
 
+  useEffect(() => {
+    if (juniors.length === 0) {
+      setSelectedId(null);
+      return;
+    }
+    if (selectedId && juniors.some((junior) => junior.id === selectedId)) return;
+    const running = juniors.find((junior) => junior.running);
+    setSelectedId(running?.id ?? juniors[0].id);
+  }, [juniors, selectedId]);
+
   const totalSeconds = juniors.reduce((sum, j) => sum + liveJuniorElapsedSeconds(j, nowMs), 0);
+  const selectedJunior = juniors.find((junior) => junior.id === selectedId) ?? null;
 
   const run = async (id: string, fn: () => Promise<void>) => {
     setBusyId(id);
@@ -97,8 +109,9 @@ export default function JobJuniorsPanel({
     const name = newName.trim();
     if (!name) return;
     await run("new", async () => {
-      await addJobJunior(jobId, { name });
+      const created = await addJobJunior(jobId, { name });
       setNewName("");
+      if (created?.id) setSelectedId(created.id);
     });
   };
 
@@ -131,17 +144,31 @@ export default function JobJuniorsPanel({
         </div>
       ) : juniors.length === 0 && !canEdit ? (
         <div className="text-xs text-gray-400 py-6 text-center">No junior trainees recorded on this job</div>
-      ) : (
+      ) : juniors.length === 0 ? null : (
         <div className="space-y-3">
-          {juniors.map((junior) => {
+          <label className="block">
+            <span className="sr-only">Select junior trainee</span>
+            <select
+              value={selectedJunior?.id ?? ""}
+              onChange={(e) => setSelectedId(e.target.value || null)}
+              className="w-full px-3 py-2.5 bg-gray-50 border-2 border-gray-200 rounded-xl text-sm font-semibold text-gray-900 focus:outline-none focus:border-primary focus:bg-white"
+            >
+              {juniors.map((junior) => (
+                <option key={junior.id} value={junior.id}>
+                  {junior.name}
+                  {junior.running ? " · running" : ""} · {formatTime(liveJuniorElapsedSeconds(junior, nowMs))}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {selectedJunior && (() => {
+            const junior = selectedJunior;
             const elapsed = liveJuniorElapsedSeconds(junior, nowMs);
             const hoursDraft = addHours[junior.id] ?? { h: "", m: "" };
             const busy = busyId === junior.id;
             return (
-              <div
-                key={junior.id}
-                className="rounded-xl border border-gray-100 bg-gray-50/70 p-3 sm:p-4"
-              >
+              <div className="rounded-xl border border-gray-100 bg-gray-50/70 p-3 sm:p-4">
                 <div className="flex items-start gap-3">
                   <div className="w-9 h-9 rounded-full bg-gradient-to-br from-amber-500 to-orange-600 text-white text-xs font-bold flex items-center justify-center shrink-0">
                     {initialsOf(junior.name)}
@@ -150,6 +177,7 @@ export default function JobJuniorsPanel({
                     <div className="flex flex-wrap items-center gap-2">
                       {canEdit ? (
                         <input
+                          key={junior.id}
                           defaultValue={junior.name}
                           onBlur={(e) => {
                             const name = e.target.value.trim();
@@ -270,7 +298,7 @@ export default function JobJuniorsPanel({
                 </div>
               </div>
             );
-          })}
+          })()}
         </div>
       )}
 
