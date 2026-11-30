@@ -86,7 +86,7 @@ import { MISTAKE_CATEGORIES, formatMistakeCategory } from "@/lib/mistakeCategori
 import { useQueryClient } from "@tanstack/react-query";
 import FileDropzone from "@/components/FileDropzone";
 import { CHECKLIST_FILE_ACCEPT, filterJobFiles, filterChecklistInstructionFiles, JOB_FILE_ACCEPT, JOB_FILE_REJECTED_MESSAGE, CHECKLIST_FILE_REJECTED_MESSAGE } from "@/lib/collectDroppedFiles";
-import { isCompletedAttachment, isJobAttachment, isNoteAttachment, isReworkAttachment, isReviewAttachment, fileCategoryFromUploadTag, completedAttachmentStatusLabel, checklistItemHasCompletedUpload, jobLevelHasCompletedDeliverables, reworkInstructionBadges, type ReworkOrigin } from "@/lib/attachmentCategories";
+import { isCompletedAttachment, isJobAttachment, isNoteAttachment, isReworkAttachment, isReviewAttachment, fileCategoryFromUploadTag, completedAttachmentStatusLabel, checklistItemHasCompletedUpload, jobLevelHasCompletedDeliverables, reworkInstructionBadges, latestCompletedFileIds, type ReworkOrigin } from "@/lib/attachmentCategories";
 import { originSequenceByReworkId, pickLatestRework, reworkSequenceLabel, isActiveReworkStatus } from "@/lib/reworkOriginSequence";
 import { hideJobFileConfirm } from "@/lib/hideJobFileConfirm";
 import { refreshSidebarBadges } from "@/lib/sidebarBadgesApi";
@@ -3183,6 +3183,7 @@ export default function JobDetail({ role = "user", id }: Props) {
             reworkOriginSequenceById,
             reworkMetaById,
           );
+          const latestCompletedIds = latestCompletedFileIds(filteredOutputServer);
           const searchingCompletedFiles = q.length > 0;
           const isCompletedGroupOpen = (key: string, index: number) => {
             if (searchingCompletedFiles) return true;
@@ -4029,7 +4030,7 @@ export default function JobDetail({ role = "user", id }: Props) {
                   <div className="px-6 py-4 border-b border-gray-100 bg-emerald-50/30 flex items-center justify-between gap-3">
                     <div>
                       <h3 className="font-bold text-gray-900">Completed Files</h3>
-                      <p className="text-[11px] text-gray-500 mt-0.5">Grouped by status so each cycle stays together. Open a group to preview, download, or delete files.</p>
+                      <p className="text-[11px] text-gray-500 mt-0.5">Grouped by status so each cycle stays together. The latest upload is highlighted so older same-day files are easy to skip.</p>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       {completedStatusGroups.length > 1 && (
@@ -4055,8 +4056,15 @@ export default function JobDetail({ role = "user", id }: Props) {
                       {completedStatusGroups.map((group, groupIndex) => {
                         const open = isCompletedGroupOpen(group.key, groupIndex);
                         const isRework = group.tone === "rework";
+                        const hasLatest = group.files.some((file) => latestCompletedIds.has(file.id));
+                        const sortedFiles = [...group.files].sort((a, b) => {
+                          const aLatest = latestCompletedIds.has(a.id) ? 1 : 0;
+                          const bLatest = latestCompletedIds.has(b.id) ? 1 : 0;
+                          if (aLatest !== bLatest) return bLatest - aLatest;
+                          return (b.createdAt ? Date.parse(b.createdAt) : 0) - (a.createdAt ? Date.parse(a.createdAt) : 0);
+                        });
                         return (
-                          <div key={group.key} className={isRework ? "bg-purple-50/25" : "bg-emerald-50/20"}>
+                          <div key={group.key} className={hasLatest ? "bg-emerald-50/70 ring-1 ring-inset ring-emerald-200" : isRework ? "bg-purple-50/25" : "bg-emerald-50/20"}>
                             <button
                               type="button"
                               onClick={() => setCompletedFileGroupsOpen((prev) => ({ ...prev, [group.key]: !open }))}
@@ -4077,6 +4085,11 @@ export default function JobDetail({ role = "user", id }: Props) {
                                       ? "bg-purple-50 text-purple-700 border-purple-100"
                                       : "bg-emerald-50 text-emerald-700 border-emerald-100"
                                   }`}>{group.label}</span>
+                                  {hasLatest && (
+                                    <span className="text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-emerald-600 text-white">
+                                      Latest
+                                    </span>
+                                  )}
                                   <span className="text-[11px] text-gray-500">
                                     {group.files.length} {group.files.length === 1 ? "file" : "files"}
                                   </span>
@@ -4095,15 +4108,23 @@ export default function JobDetail({ role = "user", id }: Props) {
                                     </tr>
                                   </thead>
                                   <tbody className="divide-y divide-gray-50">
-                                    {group.files.map((a) => {
+                                    {sortedFiles.map((a) => {
                                       const who = a.uploadedBy?.name ?? "—";
                                       const when = a.createdAt ? new Date(a.createdAt).toLocaleString() : "—";
+                                      const isLatest = latestCompletedIds.has(a.id);
                                       return (
-                                        <tr key={a.id} className="hover:bg-gray-50/50 transition-colors">
-                                          <td className="px-6 py-2.5 align-top">
+                                        <tr key={a.id} className={isLatest ? "bg-emerald-50/80 hover:bg-emerald-50" : "hover:bg-gray-50/50 transition-colors"}>
+                                          <td className={`px-6 py-2.5 align-top ${isLatest ? "border-l-4 border-l-emerald-500" : ""}`}>
                                             <div className="flex items-start gap-2 min-w-0">
                                               <FileExtensionIcon fileName={a.fileName} size="sm" className="mt-0.5" />
-                                              <span className="text-sm font-medium text-gray-900 break-words whitespace-normal leading-snug min-w-0">{a.fileName}</span>
+                                              <div className="min-w-0">
+                                                <span className="text-sm font-medium text-gray-900 break-words whitespace-normal leading-snug">{a.fileName}</span>
+                                                {isLatest && (
+                                                  <span className="ml-2 align-middle text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded-full bg-emerald-600 text-white">
+                                                    Latest
+                                                  </span>
+                                                )}
+                                              </div>
                                             </div>
                                           </td>
                                           <td className="px-6 py-2.5 text-xs text-gray-600">{who}</td>

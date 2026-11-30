@@ -135,3 +135,28 @@ export function reworkInstructionBadges(
 export function fileCategoryFromUploadTag(tag: "input" | "output"): AttachmentFileCategory {
   return tag === "output" ? "completed" : "job";
 }
+
+/** Uploads more than this apart are treated as a separate completed-files batch. */
+export const LATEST_COMPLETED_BATCH_GAP_MS = 60 * 60 * 1000;
+
+/** Newest completed-file upload session — used so older same-day files are not mixed with the current set. */
+export function latestCompletedFileIds(
+  files: Array<{ id: string; createdAt?: string | Date | null }>,
+  gapMs = LATEST_COMPLETED_BATCH_GAP_MS,
+): Set<string> {
+  const dated = files
+    .map((file) => {
+      const raw = file.createdAt;
+      const ms = raw instanceof Date ? raw.getTime() : Date.parse(raw || "");
+      return { id: file.id, ms: Number.isFinite(ms) ? ms : 0 };
+    })
+    .filter((file) => file.ms > 0)
+    .sort((a, b) => a.ms - b.ms);
+  if (dated.length === 0) return new Set();
+
+  let clusterStart = 0;
+  for (let i = 1; i < dated.length; i++) {
+    if (dated[i].ms - dated[i - 1].ms > gapMs) clusterStart = i;
+  }
+  return new Set(dated.slice(clusterStart).map((file) => file.id));
+}
