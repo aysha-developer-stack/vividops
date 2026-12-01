@@ -13,6 +13,19 @@ function cleanSpaces(value: string): string {
   return value.replace(/\s+/g, " ").trim();
 }
 
+/**
+ * Cliq uses `#` as the channel-name prefix in URLs, so a street number like
+ * `#2561` makes create/open fail. Keep the digits, drop the hash.
+ */
+export function sanitizeCliqChannelAddress(value: string): string {
+  return cleanSpaces(value.replace(/#/g, " "));
+}
+
+/** Truncation can leave a trailing comma/dash; Cliq rejects or 404s those names. */
+export function stripCliqChannelNameTail(value: string): string {
+  return value.replace(/[\s,;:./_-]+$/g, "").trimEnd();
+}
+
 /** Shorter job-type labels for Cliq channel names (50-char limit). Job title in OPS is unchanged. */
 export function cliqChannelJobTitle(title: string): string {
   const t = cleanSpaces(title);
@@ -31,13 +44,13 @@ export function cliqChannelJobTitle(title: string): string {
 }
 
 function truncateCliqChannelName(value: string, max: number): string {
-  if (value.length <= max) return value;
+  if (value.length <= max) return stripCliqChannelNameTail(value);
   const cut = value.slice(0, max).trimEnd();
   const lastSpace = cut.lastIndexOf(" ");
   if (lastSpace >= Math.floor(max * 0.5)) {
-    return cut.slice(0, lastSpace).trimEnd();
+    return stripCliqChannelNameTail(cut.slice(0, lastSpace));
   }
-  return cut;
+  return stripCliqChannelNameTail(cut);
 }
 
 function fitCliqChannelName(prefix: string, address: string, max: number): string {
@@ -45,7 +58,7 @@ function fitCliqChannelName(prefix: string, address: string, max: number): strin
     return truncateCliqChannelName(prefix, max);
   }
   const full = `${prefix} - ${address}`;
-  if (full.length <= max) return full;
+  if (full.length <= max) return stripCliqChannelNameTail(full);
   if (prefix.length >= max) {
     return truncateCliqChannelName(prefix, max);
   }
@@ -53,7 +66,7 @@ function fitCliqChannelName(prefix: string, address: string, max: number): strin
   if (room <= 0) {
     return truncateCliqChannelName(prefix, max);
   }
-  return `${prefix} - ${truncateCliqChannelName(address, room)}`;
+  return stripCliqChannelNameTail(`${prefix} - ${truncateCliqChannelName(address, room)}`);
 }
 
 export function extractCliqJobNumber(job: CliqChannelJobInput): string {
@@ -70,9 +83,26 @@ export function extractCliqJobNumber(job: CliqChannelJobInput): string {
 export function computeCliqChannelName(job: CliqChannelJobInput): string {
   const number = extractCliqJobNumber(job);
   const title = cliqChannelJobTitle(job.title || "Job");
-  const address = cleanSpaces(job.address || "");
+  const address = sanitizeCliqChannelAddress(job.address || "");
   const prefix = `${number}-${title}`;
   return fitCliqChannelName(prefix, address, CLIQ_CHANNEL_NAME_MAX);
+}
+
+/** Pre-sanitizer name, kept so lookup can still match older hashed/truncated channels. */
+export function computeLegacyHashedCliqChannelName(job: CliqChannelJobInput): string {
+  const number = extractCliqJobNumber(job);
+  const title = cliqChannelJobTitle(job.title || "Job");
+  const address = cleanSpaces(job.address || "");
+  const prefix = `${number}-${title}`;
+  const full = `${prefix} - ${address}`;
+  if (full.length <= CLIQ_CHANNEL_NAME_MAX) return full;
+  const room = CLIQ_CHANNEL_NAME_MAX - prefix.length - 3;
+  if (room <= 0) return prefix.slice(0, CLIQ_CHANNEL_NAME_MAX);
+  const cut = address.slice(0, room).trimEnd();
+  const lastSpace = cut.lastIndexOf(" ");
+  const truncated =
+    lastSpace >= Math.floor(room * 0.5) ? cut.slice(0, lastSpace).trimEnd() : cut;
+  return `${prefix} - ${truncated}`;
 }
 
 /** Previous slug format for lookup of existing channels. */
@@ -102,13 +132,14 @@ export function cliqChannelNameLookupVariants(
 
   add(channelName);
   add(computeCliqChannelName(job));
+  add(computeLegacyHashedCliqChannelName(job));
   add(legacySlugifyCliqChannelName(job));
   // Legacy display names before title abbreviations (Eng / Arch).
   const rawTitle = cleanSpaces(job.title || "");
   if (rawTitle) {
     const number = extractCliqJobNumber(job);
-    const address = cleanSpaces(job.address || "");
-    add(fitCliqChannelName(`${number}-${rawTitle}`, address, CLIQ_CHANNEL_NAME_MAX));
+    add(fitCliqChannelName(`${number}-${rawTitle}`, sanitizeCliqChannelAddress(job.address || ""), CLIQ_CHANNEL_NAME_MAX));
+    add(computeLegacyHashedCliqChannelName({ ...job, title: rawTitle }));
   }
 
   for (const name of [...names]) {

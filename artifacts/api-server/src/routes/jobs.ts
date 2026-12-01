@@ -1144,6 +1144,35 @@ async function listCliqChannelsForJobNumber(token: string, job: JobRow): Promise
     const resolved = parseCliqChannelLookup(item);
     if (resolved && cliqChannelMatchesJobNumber(resolved, jobNum)) results.push(resolved);
   }
+  if (results.length > 0) return results;
+  return scanCliqChannelsForJobNumber(token, jobNum);
+}
+
+async function scanCliqChannelsForJobNumber(token: string, jobNum: string): Promise<CliqChannelLookup[]> {
+  const results: CliqChannelLookup[] = [];
+  let nextToken: string | null = null;
+  for (let page = 0; page < 20; page++) {
+    const qs = new URLSearchParams({ limit: "100" });
+    if (nextToken) qs.set("next_token", nextToken);
+    const res = await fetch(`${cliqApiRoot()}/channels?${qs.toString()}`, {
+      method: "GET",
+      headers: { Authorization: `Zoho-oauthtoken ${token}` },
+    });
+    if (!res.ok) break;
+    const json = (await res.json().catch(() => null)) as any;
+    const list =
+      (Array.isArray(json?.channels) ? json.channels : null) ??
+      (Array.isArray(json?.data) ? json.data : null) ??
+      (Array.isArray(json) ? json : null) ??
+      [];
+    for (const item of list) {
+      const resolved = parseCliqChannelLookup(item);
+      if (resolved && cliqChannelMatchesJobNumber(resolved, jobNum)) results.push(resolved);
+    }
+    if (results.length > 0) return results;
+    nextToken = typeof json?.next_token === "string" && json.next_token ? json.next_token : null;
+    if (json?.has_more !== true || !nextToken) break;
+  }
   return results;
 }
 
@@ -3279,7 +3308,16 @@ router.post("/jobs/:id/cliq/join", requireAuth, async (req, res) => {
 
     let ch = await getOrCreateJobCliqChannel(full.job);
     if (ch.status !== "active") {
-      await provisionCliqChannelForJob(full.job);
+      try {
+        await provisionCliqChannelForJob(full.job);
+      } catch (err) {
+        await markJobCliqStatus(
+          full.job.id,
+          "failed",
+          err instanceof Error ? err.message : String(err),
+        );
+        throw err;
+      }
       ch = await getOrCreateJobCliqChannel(full.job);
     }
 
